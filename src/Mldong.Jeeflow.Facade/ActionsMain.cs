@@ -781,14 +781,36 @@ public partial class JeeflowFacade
         var def = await _repository.FindDefineByIdAsync(inst.DefineId);
         if (def == null) return Error("流程定义不存在");
         List<Candidate>? candidateList = null;
+        var nextTasks = new List<TaskModel>();
+        var configured = false;
         try
         {
             var model = ModelParser.Parse(def.Content, _context);
-            candidateList = await model.GetNextTaskModelCandidatesAsync(task.TaskName, _context);
+            nextTasks = model.GetNextTaskModels(task.TaskName);
+            configured = nextTasks.Any(CandidateSupport.HasCandidateSource);
+
+            // issues/260 §6.2：轻量 Execution = 当前实例/任务 + 实例变量与本次请求合并 + 目标节点上下文。
+            var vars = inst.Variables.Copy();
+            foreach (var kv in args) vars[kv.Key] = kv.Value;
+            var operatorArg = args.GetObj("operator")?.ToString();
+            if (string.IsNullOrEmpty(operatorArg)) operatorArg = task.CreateUser;
+            if (string.IsNullOrEmpty(operatorArg)) operatorArg = task.ActorIds.FirstOrDefault();
+            var execution = new Execution
+            {
+                ProcessInstanceId = inst.InstanceId,
+                ProcessTaskId = task.TaskId,
+                ProcessInstance = inst,
+                ProcessTask = task,
+                ProcessModel = model,
+                Operator = operatorArg,
+                Args = vars,
+                Context = _context,
+            };
+            candidateList = await model.GetNextTaskModelCandidatesAsync(task.TaskName, _context, execution);
         }
         catch
         {
-            // 候选解析容错
+            // 候选解析容错；是否已配置由上面成功解析出的目标节点判定。
         }
         if (candidateList is { Count: > 0 })
         {
@@ -819,7 +841,10 @@ public partial class JeeflowFacade
             return PageResultOut(PageResult<Dictionary<string, object?>>.Of(1, 10, rows.Count,
                 rows.Cast<Dictionary<string, object?>>().ToList()));
         }
-        // 无模型候选 → 用户分页搜索（依赖 IUserSearchProvider）
+        // issues/260：已配置候选但解析为空（含全部来源失败）必须返回空页，不能放开成全量用户。
+        if (configured)
+            return PageResultOut(PageResult<Dictionary<string, object?>>.Of(1, 10, 0, new()));
+        // 未配置任何候选源 → 保持现状，回退用户分页搜索。
         if (_context.UserSearchProvider == null)
         {
             return Error("未配置 IUserSearchProvider（用户搜索钩子）");

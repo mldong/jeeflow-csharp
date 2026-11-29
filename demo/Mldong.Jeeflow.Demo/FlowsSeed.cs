@@ -167,6 +167,8 @@ public static class FlowsSeed
                 new BuiltinAssignmentHandlers.FormDeptMainLeaderAssignmentHandler());
             ctx.RegisterAssignmentHandler("com.mldong.jeeflow.interceptor.impl.FormPostAssignmentHandler",
                 new BuiltinAssignmentHandlers.FormPostAssignmentHandler());
+            // issues/260：六枚内置候选人 handler，注册名与元数据共用 Java FQCN 清单。
+            BuiltinCandidateHandlers.RegisterBuiltins(ctx);
         }
     }
 }

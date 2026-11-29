@@ -338,6 +338,12 @@ public class TaskModel : NodeModel
 
     public string? CandidateGroups => Ext.TryGetStr("candidateGroups");
 
+    /// <summary>岗位编码多值源（字符串逗号分隔或数组／集合）。</summary>
+    public object? CandidatePosts => Ext.TryGetValue("candidatePosts", out var value) ? value : null;
+
+    /// <summary>部门 ID 多值源（字符串逗号分隔或数组／集合）。</summary>
+    public object? CandidateDeptIds => Ext.TryGetValue("candidateDeptIds", out var value) ? value : null;
+
     public string? CandidateHandlerName
     {
         get

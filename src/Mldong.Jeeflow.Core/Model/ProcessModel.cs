@@ -52,64 +52,93 @@ public class ProcessModel : BaseModel
         return res;
     }
 
-    /// <summary>获取下一个任务节点的候选人（CandidateHandler 注册池 + 声明 handler + 内置双源，C20）。</summary>
-    public async Task<List<Candidate>> GetNextTaskModelCandidatesAsync(string? nodeName, ServiceContext context)
-    {
-        var res = new List<Candidate>();
-        foreach (var tm in GetNextTaskModels(nodeName))
-            res.AddRange(await GetCandidatesAsync(tm, context));
-        return res;
-    }
+    /// <summary>获取下一个任务节点的候选人（旧签名保留）。</summary>
+    public Task<List<Candidate>> GetNextTaskModelCandidatesAsync(string? nodeName, ServiceContext context) =>
+        GetNextTaskModelCandidatesAsync(nodeName, context, null);
 
-    /// <summary>根据任务模型获取候选人（去重）。</summary>
-    public async Task<List<Candidate>> GetCandidatesAsync(TaskModel taskModel, ServiceContext context)
+    /// <summary>获取下一个任务节点的候选人；统一把目标节点与执行上下文传给 handler。</summary>
+    public async Task<List<Candidate>> GetNextTaskModelCandidatesAsync(
+        string? nodeName, ServiceContext context, Execution? execution)
     {
         var res = new List<Candidate>();
-        // ① CandidateHandler 注册池
-        foreach (var handlerEntry in context.CandidateHandlers)
+        var handlerExecution = execution ?? new Execution { Context = context };
+        var previousNode = handlerExecution.NodeModel;
+        try
         {
-            var candidates = await handlerEntry.Value.HandleAsync(taskModel);
-            if (candidates != null) res.AddRange(candidates);
-        }
-        // ② 节点声明的 candidateHandler（声明名不可解析 → 显式错误，C20）
-        var handlerName = taskModel.CandidateHandlerName;
-        if (!string.IsNullOrEmpty(handlerName))
-        {
-            var handler = context.FindCandidateHandler(handlerName.Trim());
-            var declared = await handler.HandleAsync(taskModel);
-            if (declared != null) res.AddRange(declared);
-        }
-        // ③ 内置解析（v1.6.0，对齐 boot4 GlobalCandidateHandler 双源语义）：
-        //    candidateUsers 逗号分隔 userId 直接作为候选人
-        var candidateUsers = taskModel.CandidateUsers;
-        if (!string.IsNullOrEmpty(candidateUsers))
-        {
-            foreach (var userId in candidateUsers.Split(','))
+            foreach (var tm in GetNextTaskModels(nodeName))
             {
-                var uid = userId.Trim();
-                if (uid.Length > 0) res.Add(new Candidate(uid, uid, "user"));
+                handlerExecution.NodeModel = tm;
+                res.AddRange(await GetCandidatesAsync(tm, context, handlerExecution));
             }
         }
-        // ④ candidateGroups 逗号分隔角色标识，IOrgUserProvider.findByRole 取人
-        var candidateGroups = taskModel.CandidateGroups;
-        if (!string.IsNullOrEmpty(candidateGroups))
+        finally
         {
-            var orgProvider = context.OrgUserProvider;
-            if (orgProvider != null)
+            handlerExecution.NodeModel = previousNode;
+        }
+        return res.Distinct().ToList();
+    }
+
+    /// <summary>根据任务模型获取候选人（旧签名保留）。</summary>
+    public Task<List<Candidate>> GetCandidatesAsync(TaskModel taskModel, ServiceContext context) =>
+        GetCandidatesAsync(taskModel, context, null);
+
+    /// <summary>
+    /// 根据任务模型获取候选人（issues/260）：全局池 → 节点声明 handler → 默认用户+角色并集。
+    /// 单来源失败隔离，不丢掉其余来源；最终按用户 ID 去重并保留首次出现顺序。
+    /// </summary>
+    public async Task<List<Candidate>> GetCandidatesAsync(
+        TaskModel taskModel, ServiceContext context, Execution? execution)
+    {
+        var res = new List<Candidate>();
+        if (taskModel == null) return res;
+        var handlerExecution = execution ?? new Execution { Context = context };
+        var globallyExecuted = new HashSet<string>(StringComparer.Ordinal);
+
+        // ① 全局 CandidateHandler 池。需要节点显式选择的动态 handler 不在此自动执行。
+        foreach (var entry in context.CandidateHandlers)
+        {
+            if (!entry.Value.RunForEveryNode) continue;
+            globallyExecuted.Add(entry.Key);
+            await AppendHandlerCandidatesAsync(res, entry.Value, taskModel, handlerExecution);
+        }
+
+        // ② 节点声明的 candidateHandler；声明名不可解析或执行失败按空候选隔离。
+        var handlerName = taskModel.CandidateHandlerName;
+        if (!string.IsNullOrWhiteSpace(handlerName))
+        {
+            var name = handlerName.Trim();
+            if (name != BuiltinCandidateHandlers.GlobalName && !globallyExecuted.Contains(name))
             {
-                foreach (var roleCode in candidateGroups.Split(','))
+                try
                 {
-                    var rc = roleCode.Trim();
-                    if (rc.Length == 0) continue;
-                    var userIds = await orgProvider.FindByRoleAsync(rc);
-                    if (userIds != null)
-                        foreach (var uid in userIds)
-                            if (!string.IsNullOrEmpty(uid))
-                                res.Add(new Candidate(uid, uid, "user"));
+                    var handler = context.FindCandidateHandler(name);
+                    await AppendHandlerCandidatesAsync(res, handler, taskModel, handlerExecution);
+                }
+                catch
+                {
+                    // 候选人查询失败不向流程抛异常。
                 }
             }
         }
+
+        // ③ 默认用户 + 角色并集（未注册内置 handler 的旧上下文也保持兼容）。
+        await AppendHandlerCandidatesAsync(res,
+            new BuiltinCandidateHandlers.GlobalCandidateHandler(), taskModel, handlerExecution);
         return res.Distinct().ToList();
+    }
+
+    private static async Task AppendHandlerCandidatesAsync(
+        List<Candidate> result, ICandidateHandler handler, TaskModel taskModel, Execution execution)
+    {
+        try
+        {
+            var candidates = await handler.HandleAsync(taskModel, execution);
+            if (candidates != null) result.AddRange(candidates);
+        }
+        catch
+        {
+            // 单来源失败只丢该来源，其余来源继续合并。
+        }
     }
 
     /// <summary>获取指定类型的所有节点（从 start 沿图遍历）。</summary>

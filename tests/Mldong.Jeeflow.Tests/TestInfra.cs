@@ -77,6 +77,8 @@ public static class TestInfra
         ctx.RegisterAssignmentHandler(
             "com.mldong.jeeflow.interceptor.impl.FormPostAssignmentHandler",
             new BuiltinAssignmentHandlers.FormPostAssignmentHandler());
+        // issues/260：六枚内置候选人 handler，注册名与元数据共用 Java FQCN 清单。
+        BuiltinCandidateHandlers.RegisterBuiltins(ctx);
         // custom 节点 handler（等价 Java 测试 classpath：flows/08-custom-node 声明的 clazz）
         ctx.CustomHandlers["com.mldong.jeeflow.test.TestCustomHandler"] = new TestCustomHandler();
     }

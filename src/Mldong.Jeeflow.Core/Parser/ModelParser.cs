@@ -29,6 +29,8 @@ public static class ModelParser
     public const string ExtFieldKey = "field";
     public const string CandidateUsersKey = "candidateUsers";
     public const string CandidateGroupsKey = "candidateGroups";
+    public const string CandidatePostsKey = "candidatePosts";
+    public const string CandidateDeptIdsKey = "candidateDeptIds";
     public const string CandidateHandlerKey = "candidateHandler";
     public const string CountersignTypeKey = "countersignType";
     public const string CountersignCompletionConditionKey = "countersignCompletionCondition";
@@ -318,11 +320,15 @@ public static class ModelParser
                     Obj(properties, DynamicCountersignKey), task.Name, DynamicCountersignKey);
                 task.AddSignMaxRounds = AddSignSupport.ParseMaxRounds(
                     Obj(properties, AddSignMaxRoundsKey), task.Name);
-                // 候选人（v1.6.0 对齐 Go/Python/Node：顶层 candidateUsers/candidateGroups）
-                var candUsers = Str(properties, CandidateUsersKey);
-                var candGroups = Str(properties, CandidateGroupsKey);
-                if (candUsers != null) task.Ext[CandidateUsersKey] = candUsers;
-                if (candGroups != null) task.Ext[CandidateGroupsKey] = candGroups;
+                // 候选人四源保留原始对象图：字符串由 handler 拆逗号，数组／集合不二次拆。
+                if (properties.TryGetValue(CandidateUsersKey, out var candidateUsers))
+                    task.Ext[CandidateUsersKey] = candidateUsers;
+                if (properties.TryGetValue(CandidateGroupsKey, out var candidateGroups))
+                    task.Ext[CandidateGroupsKey] = candidateGroups;
+                if (properties.TryGetValue(CandidatePostsKey, out var candidatePosts))
+                    task.Ext[CandidatePostsKey] = candidatePosts;
+                if (properties.TryGetValue(CandidateDeptIdsKey, out var candidateDeptIds))
+                    task.Ext[CandidateDeptIdsKey] = candidateDeptIds;
                 // field 扩展（字段权限/会签属性优先从 ext 取）
                 if (properties.TryGetValue(ExtFieldKey, out var fieldObj))
                 {
@@ -376,6 +382,7 @@ public static class ModelParser
         FormKey, AssigneeKey, AssignmentHandleKey, TaskTypeKey, PerformTypeKey,
         ReminderTimeKey, ReminderRepeatKey, ExpireTimeKey, AuthExecuteKey, CallbackKey,
         CandidateHandlerKey, CandidateUsersKey, CandidateGroupsKey,
+        CandidatePostsKey, CandidateDeptIdsKey,
         CountersignTypeKey, CountersignCompletionConditionKey, ExtFieldKey,
         WidthKey, HeightKey, PreInterceptorsKey, PostInterceptorsKey,
         ReapplyModeKey, AllowAddSignKey, AddSignMaxRoundsKey,

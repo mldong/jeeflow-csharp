@@ -258,8 +258,6 @@ public class CreateTaskHandler : IHandler
     internal static async Task<List<string>> ResolveActorsAsync(
         TaskModel taskModel, ProcessModel model, Execution execution)
     {
-        var actors = new List<string>();
-        var args = execution.Args;
         // 1. 动态指定下一节点处理人优先（v1.0.1：对齐 boot2/boot3 tf_nextNodeOperator）
         // issues/142 B 批 · spec 06 §2.11：逗号串与数组<b>两形同判据</b>——逐元素 trim、
         // 空串/纯空白/null 丢弃、同次调用折叠，数字元素收敛成字符串（旧形状里 null 会被串成
@@ -268,12 +266,21 @@ public class CreateTaskHandler : IHandler
         // 旧形状在这一档上是两形两样：串腿给 "" 走 `IsNullOrEmpty` 回落 assignee，
         // 数组腿给 [""] 却被当成"已指派"用 ⇒ 下一节点<b>零参与者</b>（§6.1 点名的死锁黑洞形状，
         // 实测读数 Expected ["leader"] / Actual []）。
-        var nextOps = PageQuery.NormalizeActors(args.GetObj(FlowConst.NextNodeOperator));
-        if (nextOps.Count > 0)
-        {
-            actors.AddRange(nextOps);
-            return actors;
-        }
+        var nextOps = PageQuery.NormalizeActors(execution.Args.GetObj(FlowConst.NextNodeOperator));
+        if (nextOps.Count > 0) return nextOps;
+        return await ResolveDefaultActorsAsync(taskModel, execution);
+    }
+
+    /// <summary>
+    /// 默认参与者解析（assignee 字面量/变量/applicant → assignmentHandler）。
+    /// issues/260：抽成任务创建与 SameAsAssigneeCandidateHandler 共用的纯函数；
+    /// 本方法<b>不读取</b> tf_nextNodeOperator，避免把本次正在选择的下一办理人循环算进候选。
+    /// </summary>
+    internal static async Task<List<string>> ResolveDefaultActorsAsync(
+        TaskModel taskModel, Execution execution)
+    {
+        var actors = new List<string>();
+        var args = execution.Args;
         // 2. 固定指派 assignee——token 即变量 key，能替换就换，换不了就是字面量；
         //    applicant → 流程发起人（子串替换，对齐 Java contains/replace 语义）
         var assignee = taskModel.Assignee;

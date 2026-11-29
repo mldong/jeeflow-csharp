@@ -562,7 +562,7 @@ public class ComplianceTests
         var registry = new HandlerRegistry();
         var builtinCount = registry.ListHandlerTypes().Sum(
             t => registry.ListHandlers(t).Count);
-        Assert.Equal(14, builtinCount); // 13 assignmentHandler（原 11 条 ＋ 岗位两条）＋ 1 权限码默认映射
+        Assert.Equal(20, builtinCount); // 13 assignmentHandler ＋ 6 candidateHandler（issues/260）＋ 1 权限码默认映射
         registry.Register("AssignmentHandler", "custom.handler.X", "自定义", 1, "test");
         registry.Register("AssignmentHandler", "custom.handler.Y", "自定义2", 2, "test");
         var byType = registry.ListHandlers("AssignmentHandler");
@@ -586,6 +586,13 @@ public class ComplianceTests
 
         Assert.True(expected.SetEquals(actual),
             $"metadata/runtime 注册名漂移：缺少 [{string.Join(",", expected.Except(actual))}]，多出 [{string.Join(",", actual.Except(expected))}]");
+
+        var candidateExpected = registry.ListHandlers("CandidateHandler")
+            .Select(meta => meta.ClassName).ToHashSet();
+        var candidateActual = ctx.CandidateHandlers.Keys.ToHashSet();
+        Assert.True(candidateExpected.SetEquals(candidateActual),
+            $"candidate metadata/runtime 注册名漂移：缺少 [{string.Join(",", candidateExpected.Except(candidateActual))}]，" +
+            $"多出 [{string.Join(",", candidateActual.Except(candidateExpected))}]");
     }
 
     [Fact]

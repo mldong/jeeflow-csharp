@@ -111,6 +111,13 @@ public sealed class ServiceContext
         return this;
     }
 
+    /// <summary>注册 candidateHandler（运行时按 Java FQCN 解析；旧自定义 handler 无需改动）。</summary>
+    public ServiceContext RegisterCandidateHandler(string name, ICandidateHandler handler)
+    {
+        CandidateHandlers[name] = handler;
+        return this;
+    }
+
     public ServiceContext RegisterDecisionHandler(string name, IDecisionHandler handler)
     {
         DecisionHandlers[name] = handler;
@@ -205,7 +212,17 @@ public interface IFlowInterceptor
 /// <summary>候选人处理接口。</summary>
 public interface ICandidateHandler
 {
+    /// <summary>旧签名保留：已有自定义候选人处理类不改代码即可继续运行。</summary>
     Task<List<Candidate>?> HandleAsync(TaskModel taskModel);
+
+    /// <summary>上下文重载（issues/260）；默认转发旧签名。</summary>
+    Task<List<Candidate>?> HandleAsync(TaskModel taskModel, Execution? execution) => HandleAsync(taskModel);
+
+    /// <summary>
+    /// 是否作为全局候选源对每个目标节点执行。默认 true，保持旧自定义 handler 语义；
+    /// 需要节点显式选择才生效的内置动态 handler 返回 false。
+    /// </summary>
+    bool RunForEveryNode => true;
 }
 
 /// <summary>流程事件监听器接口。</summary>

@@ -99,6 +99,8 @@ public class HandlerRegistry
             "表单指定部门分管领导", 100);
         Register(assignment, "com.mldong.jeeflow.interceptor.impl.FormPostAssignmentHandler",
             "表单指定岗位分配参与者", 110);
+        // issues/260：六枚内置候选人 handler，元数据与运行时共用同一份 Java FQCN 清单。
+        RegisterAll(BuiltinCandidateHandlers.Metadata);
         // issues/29：action 权限码映射 SPI 清单
         Register("IActionPermissionProvider", "com.mldong.jeeflow.spi.DefaultActionPermissionProvider",
             "action 权限码默认映射（boot3 注解语义归纳）", 0);
