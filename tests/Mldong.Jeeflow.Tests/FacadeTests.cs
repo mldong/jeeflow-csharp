@@ -398,7 +398,93 @@ public class FacadeTests : IDisposable
         var items = (List<object?>)groups["leave"]!;
         var item = (Dictionary<string, object?>)items[0]!;
         Assert.NotNull(item["processDefineId"]); // 最新 define 关联
+        Assert.Equal(1, Convert.ToInt32(item["processDefineState"])); // issues/261：出现即可发起，恒 1
         Assert.NotNull(item["jsonObject"]);
+    }
+
+    /// <summary>
+    /// issues/261：listByType 只返回「可发起」的流程——未发布不出现、空组不出、
+    /// 「最新禁用＋更早启用」回落到更早的启用版（内置版 selectLastByName 先 state=1 再 order by version desc）。
+    /// 形状基准＝jeeflow-java JeeflowFacadeTest#testDesignListByTypeOnlyStartable261 + spec 06-facade。
+    /// </summary>
+    [Fact]
+    public async Task DesignListByType_OnlyStartable261()
+    {
+        // ① 只有设计稿、从未发布 ⇒ item 与 type 组都不出现
+        await _facade.FlowAsync("processDesign/save", new FlowData
+        {
+            ["name"] = "i261-none", ["displayName"] = "未发布261", ["type"] = "i261none",
+            ["content"] = FlowOf("i261-none"),
+        });
+        // ② 唯一一版且被禁用 ⇒ 同样整条不出现（旧形状：出现且 processDefineState=0 让前端置灰）
+        await _facade.FlowAsync("processDesign/save", new FlowData
+        {
+            ["name"] = "i261-off", ["displayName"] = "唯一版禁用261", ["type"] = "i261off",
+            ["content"] = FlowOf("i261-off"),
+        });
+        var offDefine = await DeployAsync("i261-off");
+        Assert.Equal(0, (await _facade.FlowAsync("processDefine/upAndDown",
+            new FlowData { ["id"] = offDefine, ["opType"] = 0 }))["code"]);
+        // ③ 两版：v1 启用、v2 禁用 ⇒ 回落到 v1（不是把卡片藏掉）
+        await _facade.FlowAsync("processDesign/save", new FlowData
+        {
+            ["name"] = "i261-fall", ["displayName"] = "回落261", ["type"] = "i261fall",
+            ["content"] = FlowOf("i261-fall"),
+        });
+        var v1 = await DeployAsync("i261-fall");
+        var v2 = await DeployAsync("i261-fall");
+        Assert.NotEqual(v1, v2); // 两次 deploy 生成两个定义行
+        Assert.True((await _repo.FindDefineByIdAsync(v2))!.Version > (await _repo.FindDefineByIdAsync(v1))!.Version);
+        Assert.Equal(0, (await _facade.FlowAsync("processDefine/upAndDown",
+            new FlowData { ["id"] = v2, ["opType"] = 0 }))["code"]);
+
+        var resp = await _facade.FlowAsync("processDesign/listByType", new FlowData());
+        Assert.Equal(0, resp["code"]);
+        var groups = (Dictionary<string, object?>)resp["data"]!;
+        // ① 未发布：item 不出现在任何组，且它的 type 组不出现
+        Assert.False(GroupHasName(groups, "i261-none"), "未发布设计不应出现在 listByType 出口");
+        Assert.DoesNotContain("i261none", groups.Keys);
+        // ② 唯一版禁用：item 与 type 组都不出现
+        Assert.False(GroupHasName(groups, "i261-off"), "唯一版禁用的设计不应出现在 listByType 出口");
+        Assert.DoesNotContain("i261off", groups.Keys);
+        // ③ 最新禁用 ⇒ 回落到更早的启用版
+        Assert.Contains("i261fall", groups.Keys);
+        var fall = (List<object?>)groups["i261fall"]!;
+        Assert.Single(fall);
+        var fallItem = (Dictionary<string, object?>)fall[0]!;
+        Assert.Equal(v1, Convert.ToInt64(fallItem["processDefineId"]));
+        Assert.Equal(1, Convert.ToInt32(fallItem["processDefineState"]));
+
+        // ④ 全表不变式：出口每条 item 都可直接发起——processDefineId 非空、processDefineState 恒 1
+        foreach (var kv in groups)
+        {
+            foreach (var raw in (List<object?>)kv.Value!)
+            {
+                var it = (Dictionary<string, object?>)raw!;
+                Assert.NotNull(it["processDefineId"]); // null 不再是合法出口值（前端点进去必失败）
+                Assert.Equal(1, Convert.ToInt32(it["processDefineState"])); // 0 与 null 都不是合法出口值
+            }
+        }
+    }
+
+    private string FlowOf(string name) =>
+        TestInfra.LoadFlow("01-simple").Replace("\"name\": \"simple\"", $"\"name\": \"{name}\"");
+
+    /// <summary>按设计名 deploy 一次，返回新 define id。</summary>
+    private async Task<long> DeployAsync(string designName)
+    {
+        var r = await _facade.FlowAsync("processDesign/deploy",
+            new FlowData { ["id"] = await LatestDesignId(designName) });
+        Assert.Equal(0, r["code"]);
+        return Convert.ToInt64(((Dictionary<string, object?>)r["data"]!)[FlowConst.ProcessDefineIdKey]);
+    }
+
+    private static bool GroupHasName(Dictionary<string, object?> groups, string name)
+    {
+        foreach (var raw in groups.Values)
+            foreach (var it in (List<object?>)raw!)
+                if (Equals(name, ((Dictionary<string, object?>)it!)["name"])) return true;
+        return false;
     }
 
     private async Task<long> LatestDesignId(string name)

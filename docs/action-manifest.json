@@ -403,9 +403,9 @@
           "action": "processDesign/listByType",
           "method": "designListByType",
           "permission": null,
-          "note": "登录即可访问（issues/28）；分组契约 C14：组序=type 数值升序、组内 id DESC（M3 契约测试定案）",
+          "note": "登录即可访问（issues/28）；分组契约 C14：组序=type 数值升序、组内 id DESC（M3 契约测试定案）；issues/261：只出可发起项——每 name 取「state=1 的定义中 version 最大」（先过滤状态再比版本，同内置版 selectLastByName），无启用定义的设计整条不出现、过滤后为空的 type 组不出现，null 不再是 processDefineId/processDefineState 的合法出口值（processDefineState 恒 1）",
           "req": "PageQuery（忽略分页取全量）",
-          "resp": "按 type 分组：{type:[{processDesignId,name,displayName,icon,remark,processDefineId,processDefineState,jsonObject(最新设计稿)}]}"
+          "resp": "按 type 分组：{type:[{processDesignId,name,displayName,icon,remark,processDefineId(恒非空),processDefineState(恒 1),jsonObject(最新设计稿)}]}"
         }
       ]
     },

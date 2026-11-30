@@ -233,7 +233,14 @@ public partial class JeeflowFacade
         return Ok(new Dictionary<string, object?> { [FlowConst.ProcessDefineIdKey] = defineId });
     }
 
-    /// <summary>按类型分组列出流程设计（issues/28）：组序=type 数值升序、组内 id DESC（C14 moon T7 listByType 有序）。</summary>
+    /// <summary>
+    /// 按类型分组列出流程设计（issues/28）：组序=type 数值升序、组内 id DESC（C14 moon T7 listByType 有序）。
+    /// **issues/261：只出「可发起」项**——每 name 取「state=1 的定义中 version 最大」的一条（先过滤状态再比版本，
+    /// 与内置版 ProcessDefineMapper.selectLastByName 的 <c>where state=1 order by version desc limit 1</c> 同序）：
+    /// 禁用版不参与竞选，故「最新一版禁用＋更早还有启用版」回落到更早的启用版；
+    /// 无任何启用定义的设计整条 item 不出现（processDefineId/processDefineState 不再吐 null，null 不是合法出口值）；
+    /// 某 type 过滤后无 item 则该组 key 不出现。
+    /// </summary>
     private async Task<Dictionary<string, object?>> DesignListByTypeAsync(FlowData args)
     {
         var ext = Ext();
@@ -241,23 +248,30 @@ public partial class JeeflowFacade
         query.PageNum = 1;
         query.PageSize = int.MaxValue - 1;
         var page = await ext.PageDesignsAsync(query);
-        // 每 name 最新 define（version 最大）
+        // issues/261：每 name 最新的「启用」define（version 最大）——先 where state=1 再比 version，
+        // 禁用版不进竞选（对齐 java JeeflowFacade.designListByType / spec 06-facade）
         var defQuery = new PageQuery(1, int.MaxValue - 1);
         var defPage = await _repository.PageDefinesAsync(defQuery);
-        var latestByName = new Dictionary<string, IProcessRepository.DefineRow>();
+        var latestEnabledByName = new Dictionary<string, IProcessRepository.DefineRow>();
         foreach (var row in defPage.Rows)
         {
             if (row.Name == null) continue;
-            if (!latestByName.TryGetValue(row.Name, out var prev) || (row.Version ?? 0) > (prev.Version ?? 0))
-                latestByName[row.Name] = row;
+            // state 缺失或非 1 一律不算可发起（内置版 SQL 只捞 state=1）
+            if (row.State is not 1) continue;
+            if (!latestEnabledByName.TryGetValue(row.Name, out var prev) || (row.Version ?? 0) > (prev.Version ?? 0))
+                latestEnabledByName[row.Name] = row;
         }
         var groups = new Dictionary<string, object?>();
         foreach (var d in page.Rows)
         {
+            // issues/261：无可发起定义 ⇒ 整条不出现（旧形状吐 processDefineId=null，
+            // 前端 processDefineState !== 0 挡不住 null，露出「看得见点不动」的坏卡片）
+            if (!latestEnabledByName.TryGetValue(d.Name ?? "", out var latest)) continue;
             var type = d.Type ?? "";
             var items = groups.TryGetValue(type, out var g) && g is List<object?> l
                 ? l
                 : new List<object?>();
+            // 有 item 才建组：过滤后为空的 type 组不出现在出口
             if (!groups.ContainsKey(type)) groups[type] = items;
             var item = new Dictionary<string, object?>
             {
@@ -266,8 +280,9 @@ public partial class JeeflowFacade
                 ["displayName"] = d.DisplayName,
                 ["icon"] = d.Icon,
                 ["remark"] = d.Remark,
-                ["processDefineId"] = latestByName.TryGetValue(d.Name ?? "", out var latest) ? latest.Id : null,
-                ["processDefineState"] = latestByName.TryGetValue(d.Name ?? "", out var latest2) ? latest2.State : null,
+                ["processDefineId"] = latest.Id,
+                // issues/261：竞选入口已过滤 state=1 ⇒ 该字段恒为 1（保留字段供前端兜底与历史断言读取）
+                ["processDefineState"] = latest.State,
             };
             // jsonObject：最新设计稿内容（设计器回显）
             var his = await ext.ListDesignHisAsync(d.Id!.Value);
