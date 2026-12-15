@@ -61,10 +61,12 @@ public class CandidatePage260Tests
     private sealed class SearchProv : IUserSearchProvider
     {
         public int PageCalls { get; private set; }
+        public string? LastKeywords { get; private set; }
 
         public Task<PageResult<Dictionary<string, object?>>> PageAsync(PageQuery query)
         {
             PageCalls++;
+            LastKeywords = query.Keywords;
             var rows = new List<Dictionary<string, object?>>
             {
                 new() { ["id"] = "all-user", ["realName"] = "All User" },
@@ -257,6 +259,70 @@ public class CandidatePage260Tests
         stack.Context.RegisterCandidateHandler("broken.CandidateHandler", new FailingCandidateHandler());
         var data = PageData(await CandidatePageAsync(stack));
         Assert.Equal(new[] { "user1" }, RowIds(data));
+    }
+
+    [Fact]
+    public async Task CandidateBranchRepaginatesAndFiltersKeywords()
+    {
+        var users = string.Join(",", Enumerable.Range(1, 13).Select(i => $"u{i}"));
+        var stack = await StartAsync(new Dictionary<string, object?>
+        {
+            ["candidateUsers"] = users,
+            ["candidateGroups"] = "missing",
+        });
+        var data = PageData(await CandidatePageAsync(stack, new FlowData
+        {
+            ["pageNum"] = 2,
+            ["pageSize"] = 5,
+        }));
+        Assert.Equal(2, Convert.ToInt32(data["pageNum"]));
+        Assert.Equal(5, Convert.ToInt32(data["pageSize"]));
+        Assert.Equal(13, Convert.ToInt32(data["recordCount"]));
+        Assert.Equal(3, Convert.ToInt32(data["totalPage"]));
+        Assert.Equal(new[] { "u6", "u7", "u8", "u9", "u10" }, RowIds(data));
+
+        var filtered = PageData(await CandidatePageAsync(stack, new FlowData
+        {
+            ["keywords"] = "U1",
+            ["pageNum"] = 2,
+            ["pageSize"] = 2,
+        }));
+        Assert.Equal(5, Convert.ToInt32(filtered["recordCount"]));
+        Assert.Equal(3, Convert.ToInt32(filtered["totalPage"]));
+        Assert.Equal(new[] { "u11", "u12" }, RowIds(filtered));
+
+        var legacy = PageData(await CandidatePageAsync(stack, new FlowData
+        {
+            ["m_LIKE_realName"] = "u1",
+        }));
+        Assert.Equal(13, Convert.ToInt32(legacy["recordCount"]));
+
+        var emptyStack = await StartAsync(new Dictionary<string, object?>
+        {
+            ["candidateUsers"] = "",
+            ["candidateGroups"] = "missing",
+        });
+        var empty = PageData(await CandidatePageAsync(emptyStack, new FlowData
+        {
+            ["pageNum"] = 2,
+            ["pageSize"] = 5,
+        }));
+        Assert.Equal(2, Convert.ToInt32(empty["pageNum"]));
+        Assert.Equal(5, Convert.ToInt32(empty["pageSize"]));
+        Assert.Equal(0, Convert.ToInt32(empty["recordCount"]));
+        Assert.Empty(RowIds(empty));
+    }
+
+    [Fact]
+    public async Task SearchLegPassesKeywordsToProvider()
+    {
+        var stack = await StartAsync(new Dictionary<string, object?>());
+        var response = await CandidatePageAsync(stack, new FlowData
+        {
+            ["keywords"] = " 张三 ",
+        });
+        Assert.Equal(0, Convert.ToInt32(response["code"]));
+        Assert.Equal("张三", stack.Search.LastKeywords);
     }
 
     private static async Task<Dictionary<string, object?>> CandidatePageAsync(Stack stack, FlowData? extra = null)

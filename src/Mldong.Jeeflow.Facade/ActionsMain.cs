@@ -812,10 +812,15 @@ public partial class JeeflowFacade
         {
             // 候选解析容错；是否已配置由上面成功解析出的目标节点判定。
         }
+        var pageNum = Math.Max(args.GetInt("pageNum", 1), 1);
+        var pageSize = Math.Max(args.GetInt("pageSize", 10), 1);
+        var keywords = new[] { "keywords", "keyword", "userName" }
+            .Select(k => args.GetStr(k)?.Trim())
+            .FirstOrDefault(s => !string.IsNullOrEmpty(s));
         if (candidateList is { Count: > 0 })
         {
             // 候选配置命中 → 用户信息映射（issues/80 行键归一：{id, realName, userName?, deptName?}）
-            var rows = new List<object?>();
+            var rows = new List<Dictionary<string, object?>>();
             foreach (var c in candidateList)
             {
                 Dictionary<string, object?>? u = null;
@@ -838,12 +843,21 @@ public partial class JeeflowFacade
                 }
                 rows.Add(CandidateRow(c.ActorId!, u));
             }
-            return PageResultOut(PageResult<Dictionary<string, object?>>.Of(1, 10, rows.Count,
-                rows.Cast<Dictionary<string, object?>>().ToList()));
+            if (!string.IsNullOrEmpty(keywords))
+            {
+                var low = keywords.ToLowerInvariant();
+                rows = rows.Where(row => new[] { "id", "userId", "realName", "userName" }.Any(k =>
+                    row.TryGetValue(k, out var v) && v != null &&
+                    v.ToString()!.ToLowerInvariant().Contains(low))).ToList();
+            }
+            var total = rows.Count;
+            var start = (pageNum - 1) * pageSize;
+            var paged = start >= total ? new List<Dictionary<string, object?>>() : rows.Skip(start).Take(pageSize).ToList();
+            return PageResultOut(PageResult<Dictionary<string, object?>>.Of(pageNum, pageSize, total, paged));
         }
         // issues/260：已配置候选但解析为空（含全部来源失败）必须返回空页，不能放开成全量用户。
         if (configured)
-            return PageResultOut(PageResult<Dictionary<string, object?>>.Of(1, 10, 0, new()));
+            return PageResultOut(PageResult<Dictionary<string, object?>>.Of(pageNum, pageSize, 0, new()));
         // 未配置任何候选源 → 保持现状，回退用户分页搜索。
         if (_context.UserSearchProvider == null)
         {

@@ -19,6 +19,18 @@ public class JeeflowQueryParser
             PageSize = ToInt(paramMap.TryGetValue("pageSize", out var ps) ? ps : null, 10),
             OrderBy = paramMap.TryGetValue("orderBy", out var ob) ? ob?.ToString() : null,
         };
+        foreach (var key in new[] { "keywords", "keyword", "userName" })
+        {
+            if (paramMap.TryGetValue(key, out var kv) && kv != null)
+            {
+                var s = kv.ToString()?.Trim();
+                if (!string.IsNullOrEmpty(s))
+                {
+                    query.Keywords = s;
+                    break;
+                }
+            }
+        }
 
         foreach (var kv in paramMap)
         {
