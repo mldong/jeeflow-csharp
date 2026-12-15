@@ -548,8 +548,31 @@ public class MySqlRepository : IProcessRepository, IInstanceLockRepository
     private async Task SaveTaskActorsAsync(MySqlConnection conn, long taskId, List<string>? actors, string? createUser)
     {
         if (actors == null || actors.Count == 0) return;
-        await ExecAsync(conn, "DELETE FROM wf_process_task_actor WHERE process_task_id = ?",
-            cmd => cmd.Parameters.Add(new MySqlParameter { Value = taskId }));
+        // issues/262：不在二级索引 idx_process_task_actor_ptid 上无条件 DELETE（MySQL RR 下
+        // 零匹配也留 gap 锁，雪花号让并发新建的 task_id 全落同一最右 gap，与 INSERT 的
+        // insert intention 互等成 1213 死锁）。先一致性读主键：无行就不发 DELETE，有行按主键
+        // id IN (...) 删（唯一索引等值不留 gap）；SELECT 不加锁。
+        var existingIds = new List<long>();
+        await using (var scmd = NewCmd("SELECT id FROM wf_process_task_actor WHERE process_task_id = ?", conn))
+        {
+            scmd.Parameters.Add(new MySqlParameter { Value = taskId });
+            await using var srs = await scmd.ExecuteReaderAsync();
+            while (await srs.ReadAsync()) existingIds.Add(srs.GetInt64(0));
+        }
+        if (existingIds.Count > 0)
+        {
+            var inList = new StringBuilder();
+            for (var i = 0; i < existingIds.Count; i++)
+            {
+                if (i > 0) inList.Append(',');
+                inList.Append("@k").Append(i);
+            }
+            await ExecAsync(conn, $"DELETE FROM wf_process_task_actor WHERE id IN ({inList})", cmd =>
+            {
+                for (var i = 0; i < existingIds.Count; i++)
+                    cmd.Parameters.Add(new MySqlParameter($"@k{i}", existingIds[i]));
+            });
+        }
         await InsertTaskActorsAsync(conn, taskId, actors, createUser);
     }
 
