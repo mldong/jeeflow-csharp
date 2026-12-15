@@ -120,6 +120,9 @@ public class MySqlTaskActorReplace262Tests : IAsyncLifetime
         var ids = Enumerable.Range(0, n).Select(_ => NextId()).ToArray();
         var failures = new List<string>();
         var gate = new object();
+        // 栅栏：24 笔事务都 BEGIN 并越过栅栏后再写，旧形状（二级索引无条件 DELETE）更易复现 gap 锁互等
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrived = 0;
 
         var tasks = ids.Select(id => Task.Run(async () =>
         {
@@ -127,6 +130,8 @@ public class MySqlTaskActorReplace262Tests : IAsyncLifetime
             {
                 await _tx.ExecuteInTxAsync<bool>(async () =>
                 {
+                    if (Interlocked.Increment(ref arrived) == n) ready.TrySetResult();
+                    await ready.Task;
                     await _repo.SaveTaskAsync(NewTask(id, "u262x", "u262y"));
                     return true;
                 });
